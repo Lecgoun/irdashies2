@@ -6,7 +6,7 @@ import { compareVersions, normalizeVersion } from '../releaseNotes/version';
 import { openAppUpdatePreference } from '../storage/appUpdatePreference';
 
 const UPDATE_INTERVAL = 10 * 60 * 1000;
-const REPOSITORY = 'tariknz/irdashies';
+const REPOSITORY = 'Lecgoun/irdashies2';
 
 const newerVersion = (version: string, otherVersion: string | null): string =>
   otherVersion && compareVersions(otherVersion, version) > 0

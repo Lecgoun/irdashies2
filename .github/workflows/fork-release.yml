@@ -1,0 +1,117 @@
+name: Fork release
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Check version
+    if: github.repository == 'Lecgoun/irdashies2'
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.gate.outputs.should_release }}
+      version: ${{ steps.gate.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Compare versions and existing releases
+        id: gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release v$version already exists, nothing to build."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          previous=$(git show HEAD^:package.json | node -e \
+            "let s='';process.stdin.on('data',c=>s+=c);process.stdin.on('end',()=>console.log(JSON.parse(s).version));")
+          if [[ "$version" != "$previous" ]]; then
+            echo "Version changed from $previous to $version"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    name: Build and publish Windows installer
+    needs: gate
+    if: needs.gate.outputs.should_release == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build native iRacing addon
+        run: npm run irsdk:build
+
+      - name: Package Windows application
+        run: npx electron-forge package
+
+      - name: Verify packaged native iRacing addon
+        shell: pwsh
+        run: |
+          $builtAddon = 'build/Release/irsdk_node.node'
+          $packagedAddon = `
+            'out/irdashies-win32-x64/resources/app.asar.unpacked/.vite/build/Release/irsdk_node.node'
+          if (-not (Test-Path -LiteralPath $packagedAddon -PathType Leaf)) {
+            throw "Unpacked native addon not found: $packagedAddon"
+          }
+          $builtHash = (Get-FileHash -LiteralPath $builtAddon -Algorithm SHA256).Hash
+          $packagedHash = (Get-FileHash -LiteralPath $packagedAddon -Algorithm SHA256).Hash
+          if ($builtHash -ne $packagedHash) {
+            throw "Packaged native addon does not match the freshly built addon."
+          }
+
+      - name: Build installer
+        run: npx electron-forge make --from-package
+
+      - name: Keep installer as a workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: irdashies-setup-${{ needs.gate.outputs.version }}
+          if-no-files-found: error
+          path: out/make/squirrel.windows/x64/*Setup.exe
+
+      - name: Publish GitHub release
+        run: npx electron-forge release --from-make
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

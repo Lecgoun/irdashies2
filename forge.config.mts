@@ -70,10 +70,11 @@ const config: ForgeConfig = {
       name: '@electron-forge/publisher-github',
       config: {
         repository: {
-          owner: 'tariknz',
-          name: 'irdashies',
+          owner: 'Lecgoun',
+          name: 'irdashies2',
         },
-        prerelease: true,
+        draft: false,
+        prerelease: false,
       },
     },
   ],
